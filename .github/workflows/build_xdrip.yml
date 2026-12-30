@@ -221,9 +221,34 @@ jobs:
           submodules: recursive
           ref: ${{ env.TARGET_BRANCH }}
 
-      - name: Require passing signed XCTest suite
+      - name: Start iPhone simulator
         shell: bash
         timeout-minutes: 30
+        run: |
+          # Run a command, killing it if it exceeds the given number of seconds
+          limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+          sdk_version=$(limit 120 xcrun --sdk iphonesimulator --show-sdk-version)
+          runtime="com.apple.CoreSimulator.SimRuntime.iOS-${sdk_version//./-}"
+          echo "Looking for an iPhone on $runtime"
+          for attempt in 1 2 3; do
+            echo "Attempt $attempt: $(date)"
+            if limit 90 xcrun simctl list devices available --json > "$RUNNER_TEMP/sims.json"; then
+              simulator=$(jq -r --arg runtime "$runtime" '[.devices[$runtime][]? | select(.name | startswith("iPhone")) | .udid] | first // empty' "$RUNNER_TEMP/sims.json")
+              if [[ -n "$simulator" ]] && limit 480 xcrun simctl bootstatus "$simulator" -b; then
+                echo "Simulator $simulator is ready"
+                exit 0
+              fi
+            fi
+            echo "Simulator not ready, restarting the simulator service"
+            sudo killall -9 com.apple.CoreSimulator.CoreSimulatorService || true
+            sleep 10
+          done
+          echo "::error::The iPhone simulator did not start"
+          exit 1
+
+      - name: Require passing signed XCTest suite
+        shell: bash
+        timeout-minutes: 60
         run: |
           sdk_version=$(xcrun --sdk iphonesimulator --show-sdk-version)
           runtime="com.apple.CoreSimulator.SimRuntime.iOS-${sdk_version//./-}"
